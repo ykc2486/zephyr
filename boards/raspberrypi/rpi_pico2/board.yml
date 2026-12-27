@@ -21,6 +21,7 @@ runners:
         groups:
           - boards:
               - rpi_pico2/rp2350a/hazard3_0
+              - rpi_pico2/rp2350a/hazard3_1
               - rpi_pico2/rp2350a/m33_0
               - rpi_pico2/rp2350a/m33_0/mcuboot
               - rpi_pico2/rp2350a/m33_0/w

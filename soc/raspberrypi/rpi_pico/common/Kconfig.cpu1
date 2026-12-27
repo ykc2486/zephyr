@@ -28,6 +28,7 @@ if SOC_FAMILY_RPI_PICO_CPU1_ENABLE
 config SOC_FAMILY_RPI_PICO_CPU1_ENABLE_CHECK_VTOR
 	bool "Check VTOR before booting the second core"
 	default y
+	depends on ARM
 	help
 	  Verify that VTOR pointers are valid before booting the second CPU.
 

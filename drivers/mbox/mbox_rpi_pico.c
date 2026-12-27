@@ -44,6 +44,19 @@ static inline void fifo_clear_status(void)
 }
 
 
+static inline void rpi_pico_mbox_send_event(void)
+{
+#if defined(CONFIG_ARM)
+	__SEV();
+#elif defined(CONFIG_RISCV)
+	__asm__ volatile("fence" ::: "memory");
+	/* Hazard3 Xh3power h3.unblock encoding */
+	__asm__ volatile("slt x0, x0, x1" ::: "memory");
+#else
+#error "Unsupported architecture"
+#endif
+}
+
 static int rpi_pico_mbox_send(const struct device *dev,
 				mbox_channel_id_t channel,
 				const struct mbox_msg *msg)
@@ -51,15 +64,20 @@ static int rpi_pico_mbox_send(const struct device *dev,
 	ARG_UNUSED(dev);
 	ARG_UNUSED(channel);
 
-	if (!rpi_pico_mbox_write_ready(mbox_sio_hw)) {
-		return -EBUSY;
-	}
 	/* Signalling mode: send 0 as dummy data. */
 	if (msg == NULL) {
+		if (!rpi_pico_mbox_write_ready(mbox_sio_hw)) {
+			rpi_pico_mbox_send_event();
+			return 0;
+		}
 		LOG_DBG("CPU %d: send IP signal", mbox_sio_hw->cpuid);
 		rpi_pico_mbox_write(mbox_sio_hw, 0);
-		__SEV();
+		rpi_pico_mbox_send_event();
 		return 0;
+	}
+
+	if (!rpi_pico_mbox_write_ready(mbox_sio_hw)) {
+		return -EBUSY;
 	}
 
 	if (msg->size > MAILBOX_MBOX_SIZE) {
@@ -67,7 +85,7 @@ static int rpi_pico_mbox_send(const struct device *dev,
 	}
 	LOG_DBG("CPU %d: send IP data: %d", mbox_sio_hw->cpuid, *((int *)msg->data));
 	rpi_pico_mbox_write(mbox_sio_hw, *((uint32_t *)(msg->data)));
-	__SEV();
+	rpi_pico_mbox_send_event();
 
 	return 0;
 }

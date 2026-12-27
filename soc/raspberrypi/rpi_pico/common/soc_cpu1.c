@@ -46,6 +46,31 @@ BUILD_ASSERT((DT_PARTITION_EXISTS(DT_PHANDLE(CPU1_LAUNCHER_NODE, source_memory))
 #endif /* CPU1_LAUNCHER_EXEC_MEM_IN_FLASH */
 #define CPU1_EXEC_SIZE DT_REG_SIZE(DT_PHANDLE(CPU1_LAUNCHER_NODE, execution_memory))
 
+static inline void rpi_pico_cpu_send_event(void)
+{
+#if defined(CONFIG_ARM)
+	__SEV();
+#elif defined(CONFIG_RISCV)
+	__asm__ volatile("fence" ::: "memory");
+	/* Hazard3 Xh3power h3.unblock encoding */
+	__asm__ volatile("slt x0, x0, x1" ::: "memory");
+#else
+#error "Unsupported architecture"
+#endif
+}
+
+static inline void rpi_pico_cpu_wait_event(void)
+{
+#if defined(CONFIG_ARM)
+	__WFE();
+#elif defined(CONFIG_RISCV)
+	/* Hazard3 Xh3power h3.block encoding */
+	__asm__ volatile("slt x0, x0, x0" ::: "memory");
+#else
+#error "Unsupported architecture"
+#endif
+}
+
 static inline void rpi_pico_mailbox_put_blocking(sio_hw_t *const sio_regs, uint32_t value)
 {
 	while (!rpi_pico_mbox_write_ready(sio_regs)) {
@@ -55,7 +80,7 @@ static inline void rpi_pico_mailbox_put_blocking(sio_hw_t *const sio_regs, uint3
 	rpi_pico_mbox_write(sio_regs, value);
 
 	/* Inform other CPU about FIFO update. */
-	__SEV();
+	rpi_pico_cpu_send_event();
 }
 
 static inline uint32_t rpi_pico_mailbox_pop_blocking(sio_hw_t *const sio_regs)
@@ -65,7 +90,7 @@ static inline uint32_t rpi_pico_mailbox_pop_blocking(sio_hw_t *const sio_regs)
 		 * Wait for a message to be available in the FIFO.
 		 * Before IRQ is enabled, this is signalled by an event.
 		 */
-		__WFE();
+		rpi_pico_cpu_wait_event();
 	}
 
 	return rpi_pico_mbox_read(sio_regs);
@@ -158,7 +183,7 @@ static void rpi_pico_boot_cpu1(sio_hw_t *const sio_regs, uint32_t vector_table_a
 			rpi_pico_mbox_drain(sio_regs);
 
 			/* Signal readiness to CPU1 */
-			__SEV();
+			rpi_pico_cpu_send_event();
 		}
 
 		rpi_pico_mailbox_put_blocking(sio_regs, cmd);
@@ -175,9 +200,22 @@ static int rpi_pico_cpu1_init(void)
 #endif /* CPU1_LAUNCHER_HAS_SOURCE_MEM */
 	uint32_t cpu1_image_base = CPU1_EXEC_ADDR;
 
+#if defined(CONFIG_ARM)
 	uint32_t *cpu1_vector_table = (void *)cpu1_image_base;
+	uint32_t cpu1_vtor = (uint32_t)cpu1_vector_table;
 	uint32_t cpu1_sp = cpu1_vector_table[0];
 	uint32_t cpu1_pc = cpu1_vector_table[1];
+#elif defined(CONFIG_RISCV)
+	/*
+	 * TODO: Replace temporary entry/mtvec/sp defaults once the upstream
+	 * Hazard3 boot contract (e.g. sysbuild symbol handoff or header) is settled.
+	 */
+	uint32_t cpu1_vtor = cpu1_image_base;
+	uint32_t cpu1_sp = cpu1_image_base + CPU1_EXEC_SIZE;
+	uint32_t cpu1_pc = cpu1_image_base;
+#else
+#error "Unsupported architecture"
+#endif
 
 #ifdef CONFIG_SOC_FAMILY_RPI_PICO_CPU1_ENABLE_CHECK_VTOR
 	if (rpi_pico_validate_vtor(cpu1_sp, cpu1_pc) != 0) {
@@ -185,14 +223,14 @@ static int rpi_pico_cpu1_init(void)
 	}
 #endif /* CONFIG_SOC_FAMILY_RPI_PICO_CPU1_ENABLE_CHECK_VTOR */
 
-	LOG_DBG("Launching CPU1 with vector table at 0x%p", (void *)cpu1_vector_table);
+	LOG_DBG("Launching CPU1 with vector table at 0x%p", (void *)cpu1_vtor);
 
 	if (rpi_pico_reset_cpu1(sio_hw, psm_hw) != 0) {
 		LOG_ERR("CPU1 reset failed.");
 		return -EIO;
 	}
 
-	rpi_pico_boot_cpu1(sio_hw, (uint32_t)cpu1_vector_table, cpu1_sp, cpu1_pc);
+	rpi_pico_boot_cpu1(sio_hw, cpu1_vtor, cpu1_sp, cpu1_pc);
 
 	return 0;
 }

@@ -39,4 +39,15 @@ endchoice
 config SYSTEM_TIMER_RESET_BY_LPM
 	default y if PM_S2RAM && !SYSTEM_TIMER_LPM_COMPANION_NONE
 
+if SOC_FAMILY_RPI_PICO_CPU1 && RISCV
+
+config RV_BOOT_HART
+	default 1
+
+# PoC workaround: SIO MTIMECMP is banked per core at 0xd00001b8.
+config RISCV_HART_MASK
+	default 0
+
+endif # SOC_FAMILY_RPI_PICO_CPU1 && RISCV
+
 endif # SOC_SERIES_RP2350
